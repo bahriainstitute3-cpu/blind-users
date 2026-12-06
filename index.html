@@ -75,6 +75,13 @@
     <option value="ur">Urdu (اردو)</option>
     <option value="en">English</option>
     <option value="roman">Roman Urdu</option>
+    <option value="auto">Auto (jis zubaan mein sawal poochein)</option>
+  </select>
+  <label for="mic">Mic (aap ki zubaan)</label>
+  <select id="mic">
+    <option value="ur-PK">Urdu</option>
+    <option value="en-US">English</option>
+    <option value="hi-IN">Hindi</option>
   </select>
   <label for="apiKey">Gemini API Key (optional)</label>
   <input id="apiKey" type="password" autocomplete="off" placeholder="Khali chhodein agar server par key set hai">
@@ -103,11 +110,12 @@
   const cfg={
     key:store.get('mk_key',''),
     lang:store.get('mk_lang','ur'),
+    mic:store.get('mk_mic','ur-PK'),
     model:store.get('mk_model','gemini-3.5-flash-lite'),
     interval:parseInt(store.get('mk_interval','8'),10)||8
   };
-  if(cfg.model==='gemini-2.5-flash'){cfg.model='gemini-3.5-flash-lite';store.set('mk_model',cfg.model)}
-  let facing='environment', stream=null, busy=false, autoTimer=null, lastText='';
+  if(cfg.model==='gemini-2.5-flash'||cfg.model==='gemini-2.0-flash'){cfg.model='gemini-3.5-flash-lite';store.set('mk_model',cfg.model)}
+  let facing='environment', stream=null, busy=false, autoTimer=null, lastText='', lastDeva=null;
 
   const UI={
     ur:{tts:'ur-PK',rec:'ur-PK',wait:'دیکھ رہا ہوں...',err:'کچھ مسئلہ ہوا۔ دوبارہ کوشش کریں۔',listen:'سن رہا ہوں...'},
@@ -117,31 +125,79 @@
   const T=()=>UI[cfg.lang]||UI.ur;
 
   const BASE='You are the eyes of a blind person. Describe what the camera sees in 2-4 short sentences. Say what is directly in front first, then left and right, and mention distance (near / far / about 1 metre). Read any visible text aloud. Warn first about dangers (stairs, vehicles, obstacles, hot items, wet floor). If the image is unclear or dark, say so and ask the user to move the camera. No markdown, no bullet points, no emojis. ';
-  const langInstr=()=>cfg.lang==='en'?'Reply in simple English.':cfg.lang==='roman'?'Reply in Roman Urdu (Urdu written in English letters), simple everyday words.':'Reply in simple, natural Urdu script (اردو) with easy everyday words.';
+  const DEVA=' After the answer, write the separator ||| and then the exact same answer written in Devanagari script (Hindi script, same Urdu words as spoken Hindustani).';
+  const langInstr=()=>cfg.lang==='en'?'Reply in simple English.'
+    :cfg.lang==='roman'?'Reply in Roman Urdu (Urdu written in English letters), simple everyday words.'+DEVA
+    :cfg.lang==='auto'?'Reply in the same language the user used in their question (Urdu script for Urdu or Hindi, English for English). If there is no question, reply in Urdu script. If your reply is Urdu or Hindi, add the separator.'+DEVA
+    :'Reply in simple, natural Urdu script (اردو) with easy everyday words.'+DEVA;
 
   function setStatus(t,isErr){statusEl.textContent=t;statusEl.classList.toggle('err',!!isErr)}
+  const scriptLang=t=>/[\u0600-\u06FF]/.test(t)?'ur':/[\u0900-\u097F]/.test(t)?'hi':'en';
   function showResult(t){
     resultEl.textContent=t;
-    resultEl.classList.toggle('ur',cfg.lang==='ur');
-    resultEl.lang=cfg.lang==='ur'?'ur':'en';
+    const ur=scriptLang(t)==='ur';
+    resultEl.classList.toggle('ur',ur);
+    resultEl.lang=ur?'ur':'en';
   }
 
   /* ---------- Speech out ---------- */
-  function pickVoice(){
-    const vs=speechSynthesis.getVoices(), want=T().tts.toLowerCase();
-    return vs.find(v=>v.lang.toLowerCase().replace('_','-')===want)
-        || vs.find(v=>v.lang.toLowerCase().startsWith(want.slice(0,2)))
-        || (cfg.lang==='ur'?vs.find(v=>v.lang.toLowerCase().startsWith('hi')):null)
+  function loadVoices(){
+    return new Promise(res=>{
+      const g=()=>speechSynthesis.getVoices();
+      if(g().length)return res(g());
+      speechSynthesis.onvoiceschanged=()=>res(g());
+      setTimeout(()=>res(g()),1500);
+    });
+  }
+  function findVoice(vs,code){
+    const c=code.toLowerCase();
+    return vs.find(v=>v.lang.toLowerCase().replace('_','-')===c)
+        || vs.find(v=>v.lang.toLowerCase().startsWith(c.slice(0,2)))
         || null;
   }
-  function speak(text){
-    if(!('speechSynthesis' in window)||!text)return;
-    speechSynthesis.cancel();
-    const u=new SpeechSynthesisUtterance(text), v=pickVoice();
-    if(v){u.voice=v;u.lang=v.lang}else{u.lang=T().tts}
-    u.rate=0.95;
-    speechSynthesis.speak(u);
+  async function speechPlan(display,deva){
+    const vs=await loadVoices();
+    const sl=scriptLang(display);
+    if(sl==='ur'){
+      const ur=findVoice(vs,'ur-PK');
+      if(ur)return{text:display,voice:ur};
+      const hi=findVoice(vs,'hi-IN');
+      if(hi&&deva)return{text:deva,voice:hi};
+      return{text:deva||display,voice:hi||null,lang:'hi-IN'};
+    }
+    if(deva){
+      const hi=findVoice(vs,'hi-IN');
+      if(hi)return{text:deva,voice:hi};
+    }
+    const code=sl==='hi'?'hi-IN':'en-US';
+    return{text:display,voice:findVoice(vs,code),lang:code};
   }
+  async function speakPlan(display,deva){
+    if(!('speechSynthesis' in window)||!display)return;
+    const plan=await speechPlan(display,deva);
+    speechSynthesis.cancel();
+    const chunks=plan.text.split(/(?<=[.!?\u0964\u06D4])\s+/).filter(x=>x.trim());
+    setTimeout(()=>{
+      chunks.forEach(c=>{
+        const u=new SpeechSynthesisUtterance(c);
+        if(plan.voice){u.voice=plan.voice;u.lang=plan.voice.lang}else{u.lang=plan.lang||'en-US'}
+        u.rate=0.95;
+        speechSynthesis.speak(u);
+      });
+    },80);
+    setStatus(plan.voice?('Awaaz: '+plan.voice.name):'Is device mein bolne wali awaaz nahi mili.',!plan.voice);
+  }
+  const say=t=>speakPlan(t,null);
+  const SYS={
+    ready:{ur:'کیمرہ تیار ہے۔',deva:'कैमरा तैयार है।',en:'Camera is ready.'},
+    needcam:{ur:'پہلے کیمرہ چالو کریں۔',deva:'पहले कैमरा चालू करें।',en:'Please start the camera first.'},
+    err:{ur:'کچھ مسئلہ ہوا۔ دوبارہ کوشش کریں۔',deva:'कुछ मसला हुआ। दोबारा कोशिश करें।',en:'Something went wrong. Please try again.'}
+  };
+  const sys=k=>{const m=SYS[k];cfg.lang==='en'?say(m.en):speakPlan(m.ur,m.deva)};
+  // pehli tap par browser ki awaaz unlock karo (mobile ke liye zaroori)
+  document.addEventListener('pointerdown',()=>{
+    try{speechSynthesis.resume();const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch{}
+  },{once:true});
 
   /* ---------- Camera ---------- */
   function camError(msg){
@@ -170,7 +226,7 @@
       await video.play().catch(()=>{});
       camOverlay.classList.add('hidden');
       setStatus('Camera tayyar hai. Bara button dabayein.');
-      speak(cfg.lang==='en'?'Camera is ready.':cfg.lang==='roman'?'Camera tayyar hai.':'کیمرہ تیار ہے۔');
+      sys('ready');
     }catch(e){
       const map={
         NotAllowedError:'Camera ki ijazat nahi mili. Browser ki address bar mein lock icon dabayein aur Camera allow karein.',
@@ -219,24 +275,26 @@
   async function run(question,silent){
     if(busy)return;
     const image=capture();
-    if(!image){setStatus('Camera abhi chalu nahi hai.',true);if(!silent)speak('Pehle camera chalu karein.');return}
+    if(!image){setStatus('Camera abhi chalu nahi hai.',true);if(!silent)sys('needcam');return}
     busy=true;describeBtn.disabled=true;
     setStatus(T().wait);
     try{
       const prompt=BASE+langInstr()+'\n'+question;
       const text=cfg.key?await directGemini(image,prompt):await viaServer(image,prompt);
-      lastText=text;showResult(text);speak(text);setStatus('Tayyar.');
+      const parts=text.split('|||').map(x=>x.trim());
+      lastText=parts[0];lastDeva=parts[1]||null;
+      showResult(lastText);speakPlan(lastText,lastDeva);
     }catch(e){
       console.error(e);
       setStatus('Error: '+e.message,true);
-      if(!silent){showResult(T().err+'\n('+e.message+')');speak(T().err)}
+      if(!silent){showResult(T().err+'\n('+e.message+')');sys('err')}
     }finally{busy=false;describeBtn.disabled=false}
   }
 
   /* ---------- Buttons ---------- */
   startCam.onclick=openCamera;
   describeBtn.onclick=()=>run('Describe what is in front of the camera.');
-  repeatBtn.onclick=()=>{if(lastText)speak(lastText)};
+  repeatBtn.onclick=()=>{if(lastText)speakPlan(lastText,lastDeva)};
   flipBtn.onclick=()=>{facing=facing==='environment'?'user':'environment';openCamera()};
 
   autoBtn.onclick=()=>{
@@ -248,17 +306,17 @@
     if(on){
       run('Describe what is in front of the camera.');
       autoTimer=setInterval(()=>{
-        if(!speechSynthesis.speaking)run('Describe what is in front of the camera. Mention only what is new or important.',true);
+        if(!speechSynthesis.speaking&&!speechSynthesis.pending)run('Describe what is in front of the camera. Mention only what is new or important.',true);
       },Math.max(5,cfg.interval)*1000);
     }
   };
 
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   askBtn.onclick=()=>{
-    if(!SR){const m='Is browser mein voice input nahi hai. Chrome use karein.';showResult(m);speak(m);return}
+    if(!SR){const m='Is browser mein voice input nahi hai. Chrome use karein.';showResult(m);say(m);return}
     speechSynthesis.cancel();
     const rec=new SR();
-    rec.lang=T().rec;rec.interimResults=false;rec.maxAlternatives=1;
+    rec.lang=cfg.mic;rec.interimResults=false;rec.maxAlternatives=1;
     setStatus(T().listen);
     rec.onresult=e=>{
       const q=e.results[0][0].transcript;
@@ -270,15 +328,16 @@
   };
 
   /* ---------- Settings ---------- */
-  const fill=()=>{$('apiKey').value=cfg.key;$('lang').value=cfg.lang;$('model').value=cfg.model;$('interval').value=cfg.interval};
+  const fill=()=>{$('apiKey').value=cfg.key;$('lang').value=cfg.lang;$('mic').value=cfg.mic;$('model').value=cfg.model;$('interval').value=cfg.interval};
   $('openSettings').onclick=()=>{fill();dlg.showModal()};
   $('closeSettings').onclick=()=>dlg.close();
   $('saveSettings').onclick=()=>{
     cfg.key=$('apiKey').value.trim();
     cfg.lang=$('lang').value;
+    cfg.mic=$('mic').value;
     cfg.model=$('model').value.trim()||'gemini-3.5-flash-lite';
     cfg.interval=parseInt($('interval').value,10)||8;
-    store.set('mk_key',cfg.key);store.set('mk_lang',cfg.lang);store.set('mk_model',cfg.model);store.set('mk_interval',cfg.interval);
+    store.set('mk_key',cfg.key);store.set('mk_lang',cfg.lang);store.set('mk_mic',cfg.mic);store.set('mk_model',cfg.model);store.set('mk_interval',cfg.interval);
     showResult(lastText||'');dlg.close();setStatus('Settings save ho gayin.');
   };
 
