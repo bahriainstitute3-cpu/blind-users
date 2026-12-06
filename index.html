@@ -80,7 +80,7 @@
   <input id="apiKey" type="password" autocomplete="off" placeholder="Khali chhodein agar server par key set hai">
   <small>Deployed site par key Netlify ke server par rehti hai, yahan daalne ki zaroorat nahi. Local test (localhost) mein yahan daalein.</small>
   <label for="model">Model</label>
-  <input id="model" type="text" value="gemini-2.5-flash">
+  <input id="model" type="text" value="gemini-3.5-flash-lite">
   <label for="interval">Auto mode: har kitne second baad</label>
   <input id="interval" type="text" inputmode="numeric" value="8">
   <div class="row">
@@ -103,9 +103,10 @@
   const cfg={
     key:store.get('mk_key',''),
     lang:store.get('mk_lang','ur'),
-    model:store.get('mk_model','gemini-2.5-flash'),
+    model:store.get('mk_model','gemini-3.5-flash-lite'),
     interval:parseInt(store.get('mk_interval','8'),10)||8
   };
+  if(cfg.model==='gemini-2.5-flash'){cfg.model='gemini-3.5-flash-lite';store.set('mk_model',cfg.model)}
   let facing='environment', stream=null, busy=false, autoTimer=null, lastText='';
 
   const UI={
@@ -275,7 +276,7 @@
   $('saveSettings').onclick=()=>{
     cfg.key=$('apiKey').value.trim();
     cfg.lang=$('lang').value;
-    cfg.model=$('model').value.trim()||'gemini-2.5-flash';
+    cfg.model=$('model').value.trim()||'gemini-3.5-flash-lite';
     cfg.interval=parseInt($('interval').value,10)||8;
     store.set('mk_key',cfg.key);store.set('mk_lang',cfg.lang);store.set('mk_model',cfg.model);store.set('mk_interval',cfg.interval);
     showResult(lastText||'');dlg.close();setStatus('Settings save ho gayin.');

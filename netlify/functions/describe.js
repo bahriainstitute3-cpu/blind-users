@@ -28,8 +28,8 @@ exports.handler = async (event) => {
   try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Bad JSON' }); }
 
   const { image, prompt } = body;
-  let model = String(body.model || 'gemini-2.5-flash');
-  if (!/^gemini-[\w.\-]+$/.test(model)) model = 'gemini-2.5-flash';
+  let model = String(body.model || 'gemini-3.5-flash-lite');
+  if (!/^gemini-[\w.\-]+$/.test(model)) model = 'gemini-3.5-flash-lite';
   if (!image || !prompt) return json(400, { error: 'image aur prompt zaroori hain' });
   if (image.length > 4_000_000) return json(413, { error: 'Tasveer bohot bari hai' });
 
