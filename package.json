@@ -1,0 +1,7 @@
+{
+  "name": "meri-aankh",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Camera Assistant for blind users (Urdu/English)",
+  "scripts": { "dev": "netlify dev" }
+}

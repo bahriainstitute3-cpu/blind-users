@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1420">
+<title>Meri Aankh - AI Camera Assistant</title>
+<style>
+  :root{--bg:#0e1420;--panel:#18202f;--ink:#f4f1e8;--accent:#ffc83d;--accent-ink:#1a1400;--line:#34405a;--bad:#ff8a7a}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;min-height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  button,select,input{font:inherit;color:inherit}
+  :focus-visible{outline:4px solid var(--accent);outline-offset:3px}
+  header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:2px solid var(--line)}
+  h1{margin:0;font-size:1.2rem}
+  .icon-btn{background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer}
+  #stage{position:relative;background:#000;height:42dvh;min-height:220px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  video{width:100%;height:100%;object-fit:cover}
+  #camOverlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.82);padding:16px;text-align:center}
+  #camOverlay.hidden{display:none}
+  #camMsg{margin:0;font-size:1.05rem;line-height:1.5}
+  #status{padding:8px 16px;font-size:.95rem;background:var(--panel);border-bottom:2px solid var(--line);min-height:2.4em}
+  #status.err{color:var(--bad)}
+  #result{margin:0;padding:16px;font-size:1.45rem;line-height:1.7;flex:1;overflow:auto;min-height:5em}
+  #result.ur{font-family:"Noto Nastaliq Urdu","Jameel Noori Nastaleeq",system-ui,sans-serif;line-height:2.3;direction:rtl;text-align:right}
+  .controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 16px}
+  .big{grid-column:1/-1;background:var(--accent);color:var(--accent-ink);border:0;border-radius:18px;font-size:1.6rem;font-weight:800;padding:24px 10px;cursor:pointer}
+  .big:disabled{opacity:.55}
+  .sec{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:15px 8px;font-weight:650;cursor:pointer}
+  .sec[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+  .start{background:var(--accent);color:var(--accent-ink);border:0;border-radius:14px;font-weight:800;font-size:1.2rem;padding:16px 22px;cursor:pointer}
+  dialog{background:var(--panel);color:var(--ink);border:2px solid var(--accent);border-radius:16px;width:min(92vw,460px)}
+  dialog::backdrop{background:rgba(0,0,0,.7)}
+  label{display:block;margin:12px 0 6px;font-weight:650}
+  input,select{width:100%;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--bg)}
+  small{display:block;margin-top:6px;color:#b9c0d0;line-height:1.5}
+  .row{display:flex;gap:10px;margin-top:16px}
+  .row button{flex:1;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--bg);cursor:pointer}
+  .row .primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:800}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Meri Aankh</h1>
+  <button class="icon-btn" id="openSettings" aria-label="Settings kholein">Settings</button>
+</header>
+
+<main id="stage" aria-label="Camera preview">
+  <video id="video" autoplay playsinline muted></video>
+  <div id="camOverlay">
+    <p id="camMsg">Camera abhi band hai.</p>
+    <button class="start" id="startCam">Camera chalu karo</button>
+  </div>
+</main>
+
+<div id="status" role="status" aria-live="polite">Pehle "Camera chalu karo" dabayein.</div>
+<p id="result" role="region" aria-live="polite" aria-label="Jawab">Camera chalu hone ke baad bara button dabayein. Main bata dunga samne kya hai.</p>
+
+<div class="controls">
+  <button class="big" id="describeBtn" aria-label="Samne kya hai batao">Batao, samne kya hai?</button>
+  <button class="sec" id="askBtn" aria-label="Awaaz se sawal poochein">Sawal poochein (mic)</button>
+  <button class="sec" id="autoBtn" aria-pressed="false" aria-label="Auto mode band hai">Auto: band</button>
+  <button class="sec" id="repeatBtn" aria-label="Pichla jawab dobara sunein">Dobara sunao</button>
+  <button class="sec" id="flipBtn" aria-label="Camera badlein">Camera badlo</button>
+</div>
+
+<canvas id="canvas" hidden></canvas>
+
+<dialog id="settings" aria-labelledby="sTitle">
+  <h2 id="sTitle" style="margin-top:0">Settings</h2>
+  <label for="lang">Jawab ki zubaan</label>
+  <select id="lang">
+    <option value="ur">Urdu (اردو)</option>
+    <option value="en">English</option>
+    <option value="roman">Roman Urdu</option>
+  </select>
+  <label for="apiKey">Gemini API Key (optional)</label>
+  <input id="apiKey" type="password" autocomplete="off" placeholder="Khali chhodein agar server par key set hai">
+  <small>Deployed site par key Netlify ke server par rehti hai, yahan daalne ki zaroorat nahi. Local test (localhost) mein yahan daalein.</small>
+  <label for="model">Model</label>
+  <input id="model" type="text" value="gemini-2.5-flash">
+  <label for="interval">Auto mode: har kitne second baad</label>
+  <input id="interval" type="text" inputmode="numeric" value="8">
+  <div class="row">
+    <button id="closeSettings">Band karo</button>
+    <button class="primary" id="saveSettings">Save</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const video=$('video'), canvas=$('canvas'), statusEl=$('status'), resultEl=$('result');
+  const describeBtn=$('describeBtn'), askBtn=$('askBtn'), autoBtn=$('autoBtn'), repeatBtn=$('repeatBtn'), flipBtn=$('flipBtn');
+  const camOverlay=$('camOverlay'), camMsg=$('camMsg'), startCam=$('startCam'), dlg=$('settings');
+
+  const store={
+    get(k,d){try{return localStorage.getItem(k)??d}catch{return d}},
+    set(k,v){try{localStorage.setItem(k,v)}catch{}}
+  };
+  const cfg={
+    key:store.get('mk_key',''),
+    lang:store.get('mk_lang','ur'),
+    model:store.get('mk_model','gemini-2.5-flash'),
+    interval:parseInt(store.get('mk_interval','8'),10)||8
+  };
+  let facing='environment', stream=null, busy=false, autoTimer=null, lastText='';
+
+  const UI={
+    ur:{tts:'ur-PK',rec:'ur-PK',wait:'دیکھ رہا ہوں...',err:'کچھ مسئلہ ہوا۔ دوبارہ کوشش کریں۔',listen:'سن رہا ہوں...'},
+    en:{tts:'en-US',rec:'en-US',wait:'Looking...',err:'Something went wrong. Please try again.',listen:'Listening...'},
+    roman:{tts:'en-US',rec:'ur-PK',wait:'Dekh raha hun...',err:'Kuch masla hua. Dobara koshish karein.',listen:'Sun raha hun...'}
+  };
+  const T=()=>UI[cfg.lang]||UI.ur;
+
+  const BASE='You are the eyes of a blind person. Describe what the camera sees in 2-4 short sentences. Say what is directly in front first, then left and right, and mention distance (near / far / about 1 metre). Read any visible text aloud. Warn first about dangers (stairs, vehicles, obstacles, hot items, wet floor). If the image is unclear or dark, say so and ask the user to move the camera. No markdown, no bullet points, no emojis. ';
+  const langInstr=()=>cfg.lang==='en'?'Reply in simple English.':cfg.lang==='roman'?'Reply in Roman Urdu (Urdu written in English letters), simple everyday words.':'Reply in simple, natural Urdu script (اردو) with easy everyday words.';
+
+  function setStatus(t,isErr){statusEl.textContent=t;statusEl.classList.toggle('err',!!isErr)}
+  function showResult(t){
+    resultEl.textContent=t;
+    resultEl.classList.toggle('ur',cfg.lang==='ur');
+    resultEl.lang=cfg.lang==='ur'?'ur':'en';
+  }
+
+  /* ---------- Speech out ---------- */
+  function pickVoice(){
+    const vs=speechSynthesis.getVoices(), want=T().tts.toLowerCase();
+    return vs.find(v=>v.lang.toLowerCase().replace('_','-')===want)
+        || vs.find(v=>v.lang.toLowerCase().startsWith(want.slice(0,2)))
+        || (cfg.lang==='ur'?vs.find(v=>v.lang.toLowerCase().startsWith('hi')):null)
+        || null;
+  }
+  function speak(text){
+    if(!('speechSynthesis' in window)||!text)return;
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text), v=pickVoice();
+    if(v){u.voice=v;u.lang=v.lang}else{u.lang=T().tts}
+    u.rate=0.95;
+    speechSynthesis.speak(u);
+  }
+
+  /* ---------- Camera ---------- */
+  function camError(msg){
+    camOverlay.classList.remove('hidden');
+    camMsg.textContent=msg;
+    startCam.textContent='Dobara koshish karo';
+    setStatus(msg,true);
+  }
+  async function openCamera(){
+    if(location.protocol==='file:'){
+      return camError('Aap ne file ko seedha khola hai, is tarah camera nahi chalta. Netlify link ya http://localhost se kholein (README dekhein).');
+    }
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+      return camError('Camera ke liye HTTPS zaroori hai. Netlify ka https link ya localhost use karein.');
+    }
+    try{
+      if(stream)stream.getTracks().forEach(t=>t.stop());
+      try{
+        stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},audio:false});
+      }catch(e){
+        if(e.name==='OverconstrainedError'||e.name==='NotFoundError'){
+          stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+        }else throw e;
+      }
+      video.srcObject=stream;
+      await video.play().catch(()=>{});
+      camOverlay.classList.add('hidden');
+      setStatus('Camera tayyar hai. Bara button dabayein.');
+      speak(cfg.lang==='en'?'Camera is ready.':cfg.lang==='roman'?'Camera tayyar hai.':'کیمرہ تیار ہے۔');
+    }catch(e){
+      const map={
+        NotAllowedError:'Camera ki ijazat nahi mili. Browser ki address bar mein lock icon dabayein aur Camera allow karein.',
+        NotFoundError:'Is device par camera nahi mila.',
+        NotReadableError:'Camera kisi aur app mein khula hai. Wo band karke dobara koshish karein.',
+        SecurityError:'Security ki wajah se camera block hai. HTTPS use karein.'
+      };
+      camError(map[e.name]||('Camera nahi khula: '+e.name+' '+e.message));
+    }
+  }
+
+  function capture(){
+    const w=video.videoWidth,h=video.videoHeight;
+    if(!w||!h)return null;
+    const s=Math.min(1,1024/Math.max(w,h));
+    canvas.width=Math.round(w*s);canvas.height=Math.round(h*s);
+    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL('image/jpeg',0.8).split(',')[1];
+  }
+
+  /* ---------- AI call: key ho to direct, warna /api/describe ---------- */
+  async function directGemini(image,prompt){
+    const mk=(thinkOff)=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`,{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key},
+      body:JSON.stringify({
+        contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:image}}]}],
+        generationConfig:Object.assign({temperature:0.3,maxOutputTokens:1024},thinkOff?{thinkingConfig:{thinkingBudget:0}}:{})
+      })
+    });
+    let res=await mk(cfg.model.includes('2.5'));
+    if(res.status===400)res=await mk(false);
+    const j=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(j.error?.message||('HTTP '+res.status));
+    const text=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join(' ').trim();
+    if(!text)throw new Error('Khali jawab aaya');
+    return text;
+  }
+  async function viaServer(image,prompt){
+    const res=await fetch('/api/describe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image,prompt,model:cfg.model})});
+    const j=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(j.error||('Server HTTP '+res.status+(res.status===404?' (function deploy nahi hui, ya localhost par ho: Settings mein key daalein)':'')));
+    return j.text;
+  }
+
+  async function run(question,silent){
+    if(busy)return;
+    const image=capture();
+    if(!image){setStatus('Camera abhi chalu nahi hai.',true);if(!silent)speak('Pehle camera chalu karein.');return}
+    busy=true;describeBtn.disabled=true;
+    setStatus(T().wait);
+    try{
+      const prompt=BASE+langInstr()+'\n'+question;
+      const text=cfg.key?await directGemini(image,prompt):await viaServer(image,prompt);
+      lastText=text;showResult(text);speak(text);setStatus('Tayyar.');
+    }catch(e){
+      console.error(e);
+      setStatus('Error: '+e.message,true);
+      if(!silent){showResult(T().err+'\n('+e.message+')');speak(T().err)}
+    }finally{busy=false;describeBtn.disabled=false}
+  }
+
+  /* ---------- Buttons ---------- */
+  startCam.onclick=openCamera;
+  describeBtn.onclick=()=>run('Describe what is in front of the camera.');
+  repeatBtn.onclick=()=>{if(lastText)speak(lastText)};
+  flipBtn.onclick=()=>{facing=facing==='environment'?'user':'environment';openCamera()};
+
+  autoBtn.onclick=()=>{
+    const on=autoBtn.getAttribute('aria-pressed')!=='true';
+    autoBtn.setAttribute('aria-pressed',on);
+    autoBtn.textContent=on?'Auto: chalu':'Auto: band';
+    autoBtn.setAttribute('aria-label',on?'Auto mode chalu hai':'Auto mode band hai');
+    clearInterval(autoTimer);
+    if(on){
+      run('Describe what is in front of the camera.');
+      autoTimer=setInterval(()=>{
+        if(!speechSynthesis.speaking)run('Describe what is in front of the camera. Mention only what is new or important.',true);
+      },Math.max(5,cfg.interval)*1000);
+    }
+  };
+
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  askBtn.onclick=()=>{
+    if(!SR){const m='Is browser mein voice input nahi hai. Chrome use karein.';showResult(m);speak(m);return}
+    speechSynthesis.cancel();
+    const rec=new SR();
+    rec.lang=T().rec;rec.interimResults=false;rec.maxAlternatives=1;
+    setStatus(T().listen);
+    rec.onresult=e=>{
+      const q=e.results[0][0].transcript;
+      showResult(q);
+      run('The user asked: "'+q+'". Answer this question about what the camera sees.');
+    };
+    rec.onerror=ev=>setStatus('Awaaz samajh nahi aayi ('+ev.error+').',true);
+    rec.start();
+  };
+
+  /* ---------- Settings ---------- */
+  const fill=()=>{$('apiKey').value=cfg.key;$('lang').value=cfg.lang;$('model').value=cfg.model;$('interval').value=cfg.interval};
+  $('openSettings').onclick=()=>{fill();dlg.showModal()};
+  $('closeSettings').onclick=()=>dlg.close();
+  $('saveSettings').onclick=()=>{
+    cfg.key=$('apiKey').value.trim();
+    cfg.lang=$('lang').value;
+    cfg.model=$('model').value.trim()||'gemini-2.5-flash';
+    cfg.interval=parseInt($('interval').value,10)||8;
+    store.set('mk_key',cfg.key);store.set('mk_lang',cfg.lang);store.set('mk_model',cfg.model);store.set('mk_interval',cfg.interval);
+    showResult(lastText||'');dlg.close();setStatus('Settings save ho gayin.');
+  };
+
+  showResult('Camera chalu hone ke baad bara button dabayein. Main bata dunga samne kya hai.');
+  if(location.protocol==='file:')camError('Aap ne file ko seedha khola hai, is tarah camera nahi chalta. Netlify link ya http://localhost se kholein (README dekhein).');
+})();
+</script>
+</body>
+</html>
